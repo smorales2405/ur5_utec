@@ -77,9 +77,9 @@ def test_lift_con_la_carga_del_corte():
     assert abs(at(0.05) - august[0.05]) < 0.1 and abs(at(0.10) - august[0.10]) < 0.1
 
 
-def test_la_incision_usa_la_tabla_de_agosto():
-    """D39: con la fila de lift de D37, lift no se despegó al empezar el corte (smc_1670, 1674)."""
-    assert INCISION_LOAD_RUNS == ()
+def test_la_incision_usa_la_fila_de_lift_con_carga():
+    """D40: D39 la retiró por sospecha, y smc_1654 lo refutó (09d §5.8)."""
+    assert INCISION_LOAD_RUNS == LIFT_INCISION_LOAD == ((1, 1660),)
     speeds, table = _yaml_table()
-    assert list(speeds) == [0.02, 0.05, 0.10, 0.20, 0.35, 0.50, 0.75, 1.00]
-    assert table[1, 0] == pytest.approx(6.182)
+    assert len(speeds) == 11 and speeds[0] == pytest.approx(0.005)
+    assert table[1, list(speeds).index(0.015)] == pytest.approx(6.358)

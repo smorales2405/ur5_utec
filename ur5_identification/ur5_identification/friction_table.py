@@ -11,7 +11,7 @@ con G4 a 0.0 (fricción física), en `q_init` y ±45°. La semidiferencia cancel
 lo que no cambia de signo con el sentido. `k_j` es la de `docs/02_friction_real.md` §8.4.
 Salvedad: la fricción cambia con la postura y la temperatura, del orden de 0.4 N·m (`09c` §8).
 
-D37 (retirado en D39): la fila de `shoulder_lift` salía de `cur_1660`, medida igual pero con la carga del corte y hasta
+D37 (retirado en D39, repuesto en D40): la fila de `shoulder_lift` sale de `cur_1660`, medida igual pero con la carga del corte y hasta
 0.005 rad/s. En `smc_1650` a lift le faltaban 0.36 N·m a 0.015 rad/s; la tabla de agosto (en
 `q_init`, −21 N·m de gravedad frente a −45) se quedaba 0.18–0.28 N·m corta por debajo de 0.02 rad/s.
 Las demás juntas repiten por debajo de 0.02 su primer valor, que es lo que ya hacía el nodo.
@@ -35,9 +35,10 @@ CAMPAIGN_G4_0 = tuple(950 + j for j in range(6))
 LIFT_INCISION_LOAD = ((1, 1660),)
 
 #: Las que sustituyen a las de agosto en la tabla de la incisión, en su junta y a sus velocidades.
-#: D37 usó `LIFT_INCISION_LOAD`; D39 la retira: con ella, lift no se despegó al empezar el corte en
-#: `smc_1670` ni en `smc_1674`, y sin ella sí, siempre (`09d` §5.8). Vacío: la tabla de agosto (D33).
-INCISION_LOAD_RUNS = ()
+#: D37 usó `LIFT_INCISION_LOAD`; D39 la retiró, por sospecha de que pegaba lift al empezar el corte,
+#: y `smc_1654` lo refutó: con la de agosto, en el mismo estado del robot, lift también se pegó, y el
+#: corte fue peor (2.90 frente a 1.98/2.09 mm). D40 la vuelve a usar (`09d` §5.8).
+INCISION_LOAD_RUNS = LIFT_INCISION_LOAD
 
 
 def _load(path: str) -> tuple:

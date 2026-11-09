@@ -1,6 +1,8 @@
 # Protocolo — B7.1: el SMC en aire en el UR5e real, con las ganancias finales
 
-**Estado:** paso 1 hecho y limpio (§5.1): el modo de 33 Hz depende de la `G`, y la incisión iba con
+**Estado: B7.1 del SMC, CERRADO en r = 0.50 (2026-11-09, D40; resumen en §5.9).** Historia:
+
+Paso 1 hecho y limpio (§5.1): el modo de 33 Hz depende de la `G`, y la incisión iba con
 `shoulder_pan` en 0.50. **El paso 2 (`smc_1610`) vibró a unos 35 Hz y lo paró la guarda, y corrió con
 las ganancias equivocadas** (§5.2). El error de configuración está corregido (D30), y la incisión se
 repite por escalones, desde r = 0.50 (D31, §3). **El escalón 0.50 (`smc_1620`) pasó, pero con 11 mm de
@@ -106,8 +108,8 @@ ros2 run ur5_identification run_air_bringup_real.py --gains-file $G --paso base 
 # Paso 2, un escalón por sesión, en orden (0.5, 0.71, 0.85, 1) y revisando cada uno:
 ros2 run ur5_identification run_air_bringup_real.py --gains-file $G --paso incision --r 0.5 --dry-run
 ros2 run ur5_identification run_air_bringup_real.py --gains-file $G --paso incision --r 0.5 --test-base 1600 --payload-kg 0.155
-# Con la configuración de smc_1650 (D39), r = 0.5 es smc_1650, que ya existe; por encima de 0.50 no corre (D35).
-# Repetir un escalón ya corrido, con número nuevo (D38): smc_1650 -> smc_1654.
+# Con la configuración final (D40), r = 0.5 es smc_1670 y su repetición smc_1674: las dos existen (§5.9).
+# Por encima de 0.50 no corre (D35). Repetir un escalón ya corrido, con número nuevo (D38):
 ros2 run ur5_identification run_air_bringup_real.py --gains-file $G --paso incision --r 0.5 --test-base 1600 --repeticion --payload-kg 0.155
 ```
 
@@ -501,6 +503,42 @@ elbow 31.2, wrist 1 35.5, wrist 2 38, wrist 3 38.5 °C; no se anotaron las de la
   corrida sirvió de prueba A/B.
 - **En el estado de la tarde, ninguna configuración pasa de 5 mm de máximo,** y siempre por el mismo motivo: lift
   pegada al final del descenso, con la punta hacia arriba (+5.6 a +8.1 mm).
+
+## 5.9 Cierre de B7.1 del SMC (2026-11-09, D40)
+
+Aceptado por el usuario. **La incisión vuelve a la fila de lift de D37 (D40),** porque `smc_1654` refutó la sospecha de
+D39 y, con el robot en el mismo estado, esa fila da el mejor corte.
+
+**Configuración final:**
+- **Ganancias:** la candidata de la fila 46 a r = 0.50, con `shoulder_pan` en 0.50 (D28, D29) y `wrist_1` a r = 1 (D34).
+- **Compensación:** se resta el exceso de gravedad del robot (D32), y la fricción va por tabla: la de agosto con la fila
+  de `shoulder_lift` medida con la carga del corte (D33, D37/D40).
+- **Guarda:** de seguimiento, 0.03 rad. La sesión no corre por encima de r = 0.50 (D35).
+- **Corridas:** con esta configuración, `smc_1670` y `smc_1674`. El gemelo ya la ensayó (98975), así que no hay ensayo
+  nuevo.
+
+**Resultados:**
+
+| | corrida | TCP en el corte, RMS / máx. [mm] |
+|---|---|---|
+| primera incisión limpia (mañana, tabla de agosto) | `smc_1650` | 2.34 / 4.24 |
+| configuración final, tramo estable (desde 2 s) | `smc_1670`, `1674` | 1.98, 2.09 / 3.19, 4.60 |
+| configuración final, corrida entera (tarde) | `smc_1670`, `1674` | 2.82, 3.65 / 6.06, 8.56 |
+
+**Lo que queda abierto:**
+1. **r > 0.50:** con `shoulder_lift` deslizando, el modo de 31.6 Hz de lift y el codo pierde el amortiguamiento (§5.3).
+   Subir necesita algo que lo amortigüe.
+2. **Lift se pega al final del descenso,** donde para e invierte justo antes del corte, y depende del estado del
+   robot. Por la mañana se despegaba siempre a +8.2–8.8 N·m; por la tarde pedía ≥ 10.4, y el TCP llegó a 6–8.6 mm,
+   siempre con la punta hacia arriba. Qué cambió no está medido (§5.8). Arreglos posibles: acción integral (vía 3), o
+   una trayectoria en la que lift no pare e invierta justo antes de cortar.
+3. **Rizado del reductor de lift:** 0.4–0.7 N·m cada ~0.028 rad, visible en el corte a ~0.56 Hz (§5.7).
+4. **La fricción cambia a lo largo del día.** Anotar la temperatura de las juntas (pendant) al empezar cada sesión con
+   par.
+
+**Para lo que sigue:** B2 mide la fuerza de corte con el controlador de posición de UR, así que nada de lo anterior le
+afecta. El pegado de lift sí importa para B7.2, la incisión con par y con contacto: allí la punta hacia arriba
+significa que la hoja entra tarde.
 
 ## 6. Qué devolver
 
