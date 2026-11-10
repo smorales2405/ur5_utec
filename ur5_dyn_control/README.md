@@ -150,6 +150,26 @@ ros2 launch ur5_dyn_control lqr_sdre_control.launch.py test_num:=12 \
     care_update_rate:=50
 ```
 
+La incisión del SMC en el gemelo con la configuración con que se cerró B7.1 (D40), y sus
+gráficas en MATLAB (de Gazebo o del robot real, solo con lo que trae el CSV):
+
+```bash
+G=~/ur5_ws/src/ur5_utec/ur5_trajectory_optimization/results/gain_tuning/smc_v7_rotor/candidata_fila46.yaml
+ros2 run ur5_identification run_incision_gazebo.py --gains-file $G --test-num 98981 --gui
+```
+```matlab
+addpath('~/ur5_ws/src/ur5_utec/ur5_dyn_control/scripts')
+plot_incision_smc('Fuente', 'sim', 'Test', 98981)     % o 'Fuente', 'real', 'Test', 1670
+```
+
+`run_incision_gazebo.py` usa las ganancias y la fricción del robot, sin la corrección de
+gravedad (el gemelo no compensa de más) ni el tope de par del robot (en Gazebo el comando
+incluye la gravedad). Corre en su propio dominio ROS (nunca el 10, el del robot), solo
+localhost y con su partición de Gazebo; no sobrescribe corridas y comprueba los parámetros
+efectivos al acabar. `plot_incision_smc.m` grafica la trayectoria 3D del TCP, x/y/z, el error
+del TCP, y por junta el seguimiento, el error, el par y la superficie deslizante con su capa
+límite (`lambda`, `phi` y el tope de par, del `.params.yaml` de la corrida).
+
 Análisis: `ur5_identification/scripts/analyze_lqr.py --test 10 --plot fig.png`
 evalúa los tres criterios de aceptación de la FASE 4 (estabilidad del esquema
 congelado en el 100 % de los pasos, tiempo de cómputo bajo presupuesto,
@@ -419,6 +439,10 @@ colcon test --packages-select ur5_dyn_control --event-handlers console_direct+
   si están los CSV. La sesión nunca fuerza el chequeo de arranque. `r` por junta (D28):
   los escalones ya corridos no cambian, `shoulder_pan` acaba en 0.71 y el crecimiento se
   compara junta a junta.
+- `test_incision_gazebo.py` (`ur5_identification`) — la incisión en el gemelo usa los
+  mismos argumentos que el robot salvo la gravedad y la planta, con las ganancias del cierre
+  de B7.1; nunca en el dominio del robot, no sobrescribe y comprueba los parámetros efectivos.
+
 - `test_air_bringup.py` (`ur5_identification`) — B7.1 (`docs/09d_air_bringup_protocol.md`):
   la postura de la base tiene la inercia del corte y cumple g6, g7 y la holgura; la guarda
   de la incisión salta antes de llegar al tablero; la confirmación va antes de lanzar; la
@@ -426,8 +450,8 @@ colcon test --packages-select ur5_dyn_control --event-handlers console_direct+
   por encima de r = 0.50 no corre (D35), y `--repeticion` repite un escalón ya corrido con
   número nuevo (D38); una corrida que ya existe se detecta antes de mover nada (D39).
 
-Total en `colcon test-result` (2026-11-09): **200** en `ur5_dyn_control`,
-202 en `ur5_identification` y 55 en `ur5_trajectory_optimization`: **457**, todos
+Total en `colcon test-result` (2026-11-10): **200** en `ur5_dyn_control`,
+207 en `ur5_identification` y 55 en `ur5_trajectory_optimization`: **462**, todos
 en verde.
 
 ## Seguridad del lazo (FASE 3)

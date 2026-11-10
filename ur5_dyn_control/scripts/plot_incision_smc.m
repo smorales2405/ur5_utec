@@ -4,38 +4,47 @@ function R = plot_incision_smc(varargin)
 % del CSV unificado de ur5_dyn_control (~/.ros/ur5_dyn_control/smc_<n>.csv).
 %
 % Uso:
-%   plot_incision_smc                          % el smc_*.csv mas reciente
-%   plot_incision_smc('smc_605.csv')           % se busca en ~/.ros/ur5_dyn_control
-%   plot_incision_smc(ruta, 'Guardar', true)   % ademas guarda PNG 300 dpi + .fig
-%   R = plot_incision_smc(...)                 % devuelve las metricas
+%   plot_incision_smc                              % el smc_*.csv mas reciente
+%   plot_incision_smc('Fuente', 'sim')             % la simulacion (Gazebo) mas reciente
+%   plot_incision_smc('Fuente', 'real')            % la corrida del robot real mas reciente
+%   plot_incision_smc('Fuente', 'real', 'Test', 1670)   % smc_1670.csv, y comprueba que es real
+%   plot_incision_smc('smc_605.csv')               % se busca en ~/.ros/ur5_dyn_control
+%   plot_incision_smc(..., 'Guardar', true)        % ademas guarda PNG 300 dpi + .fig
+%   R = plot_incision_smc(...)                     % devuelve las metricas
+%
+% Para simular la incision con la configuracion del robot (B7.1, D40):
+%   ros2 run ur5_identification run_incision_gazebo.py --gains-file <candidata> --test-num <n> --gui
 %
 % Figuras generadas:
 %   Fig 1 — Trayectoria 3D del TCP: deseada vs simulada, con los puntos del
 %           corte (entrada al tejido, inicio y fin del tramo a profundidad,
 %           salida) y el plano de la superficie. Vista global y detalle.
 %   Fig 2 — Posicion x(t), y(t), z(t): deseada vs simulada
-%   Fig 3 — Orientacion roll/pitch/yaw: deseada vs simulada
-%   Fig 4 — Errores: posicion del TCP, orientacion (inclinacion de la hoja y
-%           giro alrededor de su eje) y articulares
-%   Fig 5 — Torques articulares comandados
+%   Fig 3 — Errores del TCP: posicion y angulo de orientacion (theta_err)
+%   Fig 4 — Seguimiento articular: q_j frente a su referencia, junta por junta
+%   Fig 5 — Error articular q_j - q_j,des, junta por junta
+%   Fig 6 — Torques articulares comandados, con el tope del nodo si se acerca
+%   Fig 7 — Superficies deslizantes s_j = de_j + lambda_j e_j, con la capa
+%           limite +-phi_j (dentro de ella la ley no conmuta)
 %
-% De donde sale cada cosa:
-%   El CSV trae la POSICION del TCP (x, y, z y sus _des), calculada por el nodo,
-%   pero de la ORIENTACION solo el angulo theta_err = ||log(R_des' R)||. La
-%   orientacion se calcula aqui por cinematica directa desde q y q_des, con la
-%   cadena del URDF del UR5e (ur5_kinematics/urdf/ur5e.urdf). Como comprobacion,
-%   la posicion que sale de esa cinematica se compara con la del CSV y se avisa
-%   si difieren en mas de 0.01 mm: si la cadena o el offset del TCP no fuesen los
-%   del nodo, las graficas de orientacion no serian fiables.
+% En la consola, ademas, una tabla por junta en el corte: error maximo y RMS,
+% par maximo y RMS, saturacion, variacion total del par, RMS de s y fraccion
+% del tiempo dentro de la capa limite. lambda, phi y el tope de par se leen del
+% .params.yaml que el nodo deja junto al CSV (los EFECTIVOS de la corrida).
 %
-%   Los errores de orientacion se dan con el VECTOR DE ROTACION de R_des' R, no
-%   con diferencias de angulos de Euler: esos saltan +-180 grados y no sirven
-%   como metrica (mismo criterio que el nodo para theta_err).
+% De donde sale cada cosa: TODO del CSV del nodo, sin recalcular nada. El CSV
+% trae la posicion del TCP (x, y, z y sus _des) y, de la orientacion, solo el
+% angulo del error theta_err = ||log(R_des' R)||: por eso no hay grafica de
+% roll/pitch/yaw.
 %
 % Opciones (nombre, valor):
-%   'TcpOffsetZ'  0.162686  [m] tool0 -> punta de la hoja (smc_params.yaml)
+%   'Fuente'      ''        'sim' (Gazebo) o 'real' (UR5e): sin CSV ni 'Test', la
+%                           corrida mas reciente de esa fuente; con ellos, se
+%                           comprueba que la corrida sea de esa fuente
+%   'Test'        []        numero de la corrida: smc_<Test>.csv
 %   'SurfaceZ'    0.03      [m] superficie del tejido (incision.surface_z)
 %   'Guardar'     false     PNG 300 dpi + .fig en <carpeta del CSV>/plots/smc_<n>/
+%   'Carpeta'     ''        otra carpeta para 'Guardar'
 %   'Visible'     true
 %
 % Notas de interpretacion:
@@ -45,9 +54,9 @@ function R = plot_incision_smc(varargin)
 %     en su minimo). Mismo criterio que analyze_smc.py, asi que el RMSE de TCP
 %     que se imprime es comparable con el suyo.
 %   - En Gazebo, wrist_3 esta congelada por el artefacto b*dt/I (docs/05_smc.md
-%     §7.5). Su eje es el de la herramienta: no mueve la punta, pero gira la
-%     hoja ~10 grados alrededor de su eje. Ese giro y el error de wrist_3 son del
-%     simulador, no del controlador. En el robot real si serian reales.
+%     §7.5). Si la trayectoria la mueve, su error y el giro de la hoja sobre su
+%     eje son del simulador, no del controlador; las figuras lo avisan solo en
+%     ese caso. En la incision de B7.1 su referencia es constante y no influye.
 %   - El torque es el COMANDADO. En Gazebo incluye la gravedad; en el robot real
 %     no (compuerta G3: la compensa el propio robot).
 %   - En Gazebo no hay tejido ni fuerza de corte: la hoja recorre el plano de
@@ -57,23 +66,46 @@ function R = plot_incision_smc(varargin)
 %  OPCIONES Y DATOS
 % ═══════════════════════════════════════════════════════════════════════
 p = inputParser;
-p.addOptional('csv', '', @(s) ischar(s) || isstring(s));
-p.addParameter('TcpOffsetZ', 0.162686, @(x) isnumeric(x) && isscalar(x));
+% El CSV es opcional y va primero; si su "valor" es el nombre de una opcion
+% ('Fuente', ...), no es un CSV: sin esto, inputParser lo tomaria como la ruta.
+opciones = {'Fuente', 'Test', 'SurfaceZ', 'Guardar', 'Carpeta', 'Visible'};
+p.addOptional('csv', '', @(s) (ischar(s) || isstring(s)) && ~any(strcmpi(char(s), opciones)));
+p.addParameter('Fuente', '', @(s) any(strcmpi(char(s), {'', 'sim', 'real'})));
+p.addParameter('Test', [], @(x) isempty(x) || (isnumeric(x) && isscalar(x)));
 p.addParameter('SurfaceZ', 0.03, @(x) isnumeric(x) && isscalar(x));
 p.addParameter('Guardar', false, @(x) islogical(x) || isnumeric(x));
+p.addParameter('Carpeta', '', @(s) ischar(s) || isstring(s));
 p.addParameter('Visible', true, @(x) islogical(x) || isnumeric(x));
 p.parse(varargin{:});
 op = p.Results;
+fuentePedida = lower(char(op.Fuente));
 
 dataDir = fullfile(getenv('HOME'), '.ros', 'ur5_dyn_control');
 csv = char(op.csv);
-if isempty(csv)
-    L = dir(fullfile(dataDir, 'smc_*.csv'));
-    if isempty(L)
-        error('No hay ningun smc_*.csv en %s', dataDir);
+if ~isempty(op.Test)
+    if ~isempty(csv)
+        error('Indique el CSV o ''Test'', no los dos.');
     end
-    [~, k] = max([L.datenum]);
-    csv = fullfile(L(k).folder, L(k).name);
+    csv = sprintf('smc_%d.csv', op.Test);
+end
+if isempty(csv)
+    % La mas reciente (de la fuente pedida, si se pidio una). Las corridas
+    % vacias apartadas (*.stub.csv) no cuentan.
+    L = dir(fullfile(dataDir, 'smc_*.csv'));
+    L = L(~contains({L.name}, '.stub.'));
+    [~, ord] = sort([L.datenum], 'descend');
+    L = L(ord);
+    for k = 1:numel(L)
+        c = fullfile(L(k).folder, L(k).name);
+        if isempty(fuentePedida) || esSimulacion(c) == strcmp(fuentePedida, 'sim')
+            csv = c;
+            break;
+        end
+    end
+    if isempty(csv)
+        error('No hay ningun smc_*.csv%s en %s', ...
+              ternario(isempty(fuentePedida), '', [' de la fuente ''' fuentePedida '''']), dataDir);
+    end
 elseif ~isfile(csv) && isfile(fullfile(dataDir, csv))
     csv = fullfile(dataDir, csv);
 end
@@ -108,42 +140,26 @@ Q   = T{keep, nombres('q%d')};
 Qd  = T{keep, nombres('q%d_des')};
 TAU = T{keep, nombres('tau%d')};
 SAT = T{keep, nombres('tau%d_sat')};
+S   = T{keep, nombres('s%d')};
 P   = T{keep, {'x', 'y', 'z'}};
 Pd  = T{keep, {'x_des', 'y_des', 'z_des'}};
 thCsv = T.theta_err(keep);
 esSim = T.t_sim(1) < 1e6;     % Gazebo empieza en ~0; el real en tiempo de pared
+if ~isempty(fuentePedida) && esSim ~= strcmp(fuentePedida, 'sim')
+    error('smc_%s es de %s, pero se pidio ''Fuente'' = ''%s''.', meta.test_num, ...
+          ternario(esSim, 'Gazebo', 'el robot real'), fuentePedida);
+end
 
-% ═══════════════════════════════════════════════════════════════════════
-%  CINEMATICA DIRECTA (orientacion) Y COMPROBACION CONTRA EL CSV
-% ═══════════════════════════════════════════════════════════════════════
-[Pfk,  Ract] = fkUr5e(Q,  op.TcpOffsetZ);
-[Pfkd, Rdes] = fkUr5e(Qd, op.TcpOffsetZ);
-dfk = max([vecnorm(Pfk - P, 2, 2); vecnorm(Pfkd - Pd, 2, 2)]);
-fprintf('Cinematica directa vs posicion del CSV: max %.4f mm\n', 1e3 * dfk);
-if dfk > 1e-5
-    warning(['La posicion por cinematica directa difiere %.3f mm de la del CSV. ' ...
-             'Revisa ''TcpOffsetZ'' (tcp_offset_z del YAML): la orientacion ' ...
-             'graficada puede no ser la del nodo.'], 1e3 * dfk);
+% Ganancias y tope de par EFECTIVOS de la corrida (el .params.yaml del nodo).
+prm = leerParams(regexprep(csv, '\.csv$', '.params.yaml'));
+if isempty(prm.phi_joint)
+    warning('Sin phi_joint en el .params.yaml: las superficies se grafican sin la capa limite.');
 end
 
 n = numel(t);
-rpyA = zeros(n, 3);  rpyD = zeros(n, 3);  rv = zeros(n, 3);
-for k = 1:n
-    rpyA(k, :) = rpyZYX(Ract(:, :, k));
-    rpyD(k, :) = rpyZYX(Rdes(:, :, k));
-    rv(k, :)   = rotvec(Rdes(:, :, k).' * Ract(:, :, k));   % en el marco del TCP deseado
-end
-% Roll y yaw valen ~180 grados, justo donde atan2 salta entre +180 y -180. Se
-% desenvuelve la DESEADA en el tiempo, se lleva cada angulo a la rama en la que
-% su mediana cae en [-90, 270) grados (asi ~180 se ve como 180 y no como -180), y
-% la simulada se dibuja en la misma rama que la deseada.
-rpyD = unwrap(rpyD, [], 1);
-rpyD = rpyD - 2 * pi * floor((median(rpyD, 1) + pi / 2) / (2 * pi));
-rpyA = rpyD + envolver(rpyA - rpyD);
-thFk = vecnorm(rv, 2, 2);
-fprintf('theta_err del CSV vs vector de rotacion: max %.2e rad\n', max(abs(thFk - thCsv)));
-inclin = rad2deg(hypot(rv(:, 1), rv(:, 2)));   % la hoja se inclina
-giro   = rad2deg(rv(:, 3));                     % gira sobre su propio eje
+thDeg = rad2deg(thCsv);                        % error de orientacion del TCP [deg]
+% El artefacto de wrist_3 en Gazebo solo importa si su referencia se mueve.
+artefactoW3 = esSim && (max(Qd(:, 6)) - min(Qd(:, 6))) > 1e-3;
 
 % ═══════════════════════════════════════════════════════════════════════
 %  PUNTOS DEL CORTE
@@ -169,27 +185,58 @@ end
 %  METRICAS (en el corte)
 % ═══════════════════════════════════════════════════════════════════════
 eP = (P - Pd) * 1e3;                           % [mm]
-R = struct('csv', csv, 'test', meta.test_num, 'simulacion', esSim, ...
-           'fk_vs_csv_mm', 1e3 * dfk, 'corte_s', tc);
+R = struct('csv', csv, 'test', meta.test_num, 'simulacion', esSim, 'corte_s', tc);
 if esIncision
     m = kc0:kc1;
     R.tcp_rmse_mm   = sqrt(mean(sum(eP(m, :).^2, 2)));
     R.tcp_max_mm    = max(vecnorm(eP(m, :), 2, 2));
     R.prof_rmse_mm  = sqrt(mean(eP(m, 3).^2));
-    R.inclin_rms_deg = sqrt(mean(inclin(m).^2));
-    R.giro_rms_deg   = sqrt(mean(giro(m).^2));
+    R.theta_rms_deg = sqrt(mean(thDeg(m).^2));
+    R.theta_max_deg = max(thDeg(m));
     R.rmse_q_rad    = sqrt(mean((Q(m, :) - Qd(m, :)).^2, 1));
     R.tau_max_Nm    = max(abs(TAU(m, :)), [], 1);
     fprintf('Corte: %.2f .. %.2f s de TRACK\n', tc);
     fprintf('  TCP           RMSE %.3f mm   max %.3f mm\n', R.tcp_rmse_mm, R.tcp_max_mm);
     fprintf('  profundidad   RMSE %.3f mm\n', R.prof_rmse_mm);
-    fprintf('  hoja: inclinacion RMS %.3f deg   giro sobre su eje RMS %.2f deg%s\n', ...
-            R.inclin_rms_deg, R.giro_rms_deg, ...
-            ternario(esSim, '  (el giro es el artefacto de wrist_3 en Gazebo)', ''));
+    fprintf('  orientacion (theta_err)   RMS %.3f deg   max %.3f deg%s\n', ...
+            R.theta_rms_deg, R.theta_max_deg, ...
+            ternario(artefactoW3, '  (incluye el giro de wrist_3, congelada en Gazebo)', ''));
 end
 R.n_saturados = sum(SAT(inT, :), 1);
 if any(R.n_saturados)
     fprintf('  ciclos con el par saturado por junta: %s\n', mat2str(R.n_saturados));
+end
+
+% Tabla por junta: en el corte si es una incision; si no, en todo el seguimiento.
+if esIncision, mJ = (kc0:kc1)'; else, mJ = find(inT); end
+E = Q - Qd;
+jnPlano = {'shoulder_pan', 'shoulder_lift', 'elbow', 'wrist_1', 'wrist_2', 'wrist_3'};
+eMax  = 1e3 * max(abs(E(mJ, :)), [], 1);
+eRms  = 1e3 * sqrt(mean(E(mJ, :).^2, 1));
+tMax  = max(abs(TAU(mJ, :)), [], 1);
+tRms  = sqrt(mean(TAU(mJ, :).^2, 1));
+satP  = 100 * mean(SAT(mJ, :) > 0, 1);
+tv    = sum(abs(diff(TAU(mJ, :), 1, 1)), 1);
+sRms  = sqrt(mean(S(mJ, :).^2, 1));
+if numel(prm.phi_joint) == 6
+    enCapa = 100 * mean(abs(S(mJ, :)) <= prm.phi_joint(:).', 1);
+else
+    enCapa = nan(1, 6);
+end
+R.articular = table(eMax(:), eRms(:), tMax(:), tRms(:), satP(:), tv(:), sRms(:), enCapa(:), ...
+    'RowNames', jnPlano, 'VariableNames', {'e_max_mrad', 'e_rms_mrad', 'tau_max_Nm', ...
+    'tau_rms_Nm', 'sat_pct', 'TV_tau_Nm', 's_rms_rad_s', 'en_capa_pct'});
+fprintf('\nPor junta, %s:\n', ternario(esIncision, 'en el corte', 'en todo el seguimiento'));
+fprintf('  %-14s %10s %10s %11s %11s %7s %10s %10s %9s\n', 'junta', 'e_max', 'e_RMS', ...
+        'max|tau|', 'tau_RMS', 'sat', 'TV(tau)', 's_RMS', 'en capa');
+fprintf('  %-14s %10s %10s %11s %11s %7s %10s %10s %9s\n', '', '[mrad]', '[mrad]', ...
+        '[N·m]', '[N·m]', '[%]', '[N·m]', '[rad/s]', '[%]');
+for j = 1:6
+    fprintf('  %-14s %10.3f %10.3f %11.3f %11.3f %7.2f %10.1f %10.4f %9.1f\n', jnPlano{j}, ...
+            eMax(j), eRms(j), tMax(j), tRms(j), satP(j), tv(j), sRms(j), enCapa(j));
+end
+if artefactoW3
+    fprintf('  (wrist_3: en Gazebo la congela el artefacto b·dt/I; su error es del simulador)\n');
 end
 
 % ═══════════════════════════════════════════════════════════════════════
@@ -271,31 +318,9 @@ xlabel(ax, 't [s]');
 title(tl, {titulo, nota}, 'FontWeight', 'bold');
 figs(end+1) = f;  nomFig{end+1} = '02_posicion_xyz';
 
-% ── Fig 3: orientacion ─────────────────────────────────────────────────
-f = figure('Name', 'Orientacion', 'Color', 'w', 'Visible', vis, 'Position', [100 100 1100 800]);
-tl = tiledlayout(f, 3, 1, 'TileSpacing', 'compact', 'Padding', 'compact');
-ang = {'roll (x)', 'pitch (y)', 'yaw (z)'};
-for j = 1:3
-    ax = nexttile(tl);  hold(ax, 'on');  grid(ax, 'on');
-    sombrear(ax, tc);
-    plot(ax, t, rad2deg(rpyD(:, j)), '--', 'Color', cDes, 'LineWidth', 1.3, 'DisplayName', 'deseada');
-    plot(ax, t, rad2deg(rpyA(:, j)), '-', 'Color', cSim, 'LineWidth', 1.1, ...
-         'DisplayName', ternario(esSim, 'simulada', 'medida'));
-    ylabel(ax, [ang{j} ' [deg]']);
-    if j == 1, legend(ax, 'Location', 'best'); end
-    if j == 3 && esSim
-        title(ax, ['la diferencia en yaw es el giro de la hoja sobre su eje: ' ...
-                   'artefacto de wrist\_3 en Gazebo (05\_smc §7.5)'], 'FontWeight', 'normal');
-    end
-end
-xlabel(ax, 't [s]');
-title(tl, {titulo, 'Orientacion del TCP, Euler ZYX (R = R_z(yaw) R_y(pitch) R_x(roll), convenio del URDF)', nota}, ...
-      'FontWeight', 'bold');
-figs(end+1) = f;  nomFig{end+1} = '03_orientacion';
-
-% ── Fig 4: errores ─────────────────────────────────────────────────────
-f = figure('Name', 'Errores', 'Color', 'w', 'Visible', vis, 'Position', [120 120 1400 850]);
-tl = tiledlayout(f, 2, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
+% ── Fig 3: errores del TCP ─────────────────────────────────────────────
+f = figure('Name', 'Errores del TCP', 'Color', 'w', 'Visible', vis, 'Position', [120 120 1400 500]);
+tl = tiledlayout(f, 1, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
 
 ax = nexttile(tl);  hold(ax, 'on');  grid(ax, 'on');  sombrear(ax, tc);
 plot(ax, t, eP(:, 1), 'Color', cErr(1, :), 'DisplayName', 'e_x');
@@ -303,59 +328,125 @@ plot(ax, t, eP(:, 2), 'Color', cErr(2, :), 'DisplayName', 'e_y');
 plot(ax, t, eP(:, 3), 'Color', cErr(3, :), 'DisplayName', 'e_z');
 plot(ax, t, vecnorm(eP, 2, 2), 'k', 'LineWidth', 1.3, 'DisplayName', '||e||');
 ylabel(ax, 'error de posicion del TCP [mm]');  legend(ax, 'Location', 'best');
+xlabel(ax, 't [s]');
 if esIncision
     title(ax, sprintf('TCP en el corte: RMSE %.3f mm, max %.3f mm', R.tcp_rmse_mm, R.tcp_max_mm));
 end
 
 ax = nexttile(tl);  hold(ax, 'on');  grid(ax, 'on');  sombrear(ax, tc);
-plot(ax, t, inclin, 'Color', cErr(4, :), 'LineWidth', 1.2, 'DisplayName', 'inclinacion de la hoja');
-plot(ax, t, giro, 'Color', cErr(5, :), 'LineWidth', 1.2, 'DisplayName', 'giro sobre su eje');
-ylabel(ax, 'error de orientacion [deg]');  legend(ax, 'Location', 'best');
-title(ax, ternario(esSim, ...
-      'el giro sobre el eje es el artefacto de wrist\_3 de Gazebo (05\_smc §7.5)', ...
-      'vector de rotacion de R_{des}^T R, marco del TCP deseado'));
-
-ax = nexttile(tl);  hold(ax, 'on');  grid(ax, 'on');  sombrear(ax, tc);
-jn = {'shoulder\_pan', 'shoulder\_lift', 'elbow', 'wrist\_1', 'wrist\_2', 'wrist\_3'};
-for j = 1:5
-    plot(ax, t, 1e3 * (Q(:, j) - Qd(:, j)), 'Color', cErr(j, :), 'DisplayName', jn{j});
-end
-ylabel(ax, 'q - q_{des} [mrad]');  legend(ax, 'Location', 'best', 'NumColumns', 2);
-title(ax, 'Error articular (wrist\_3 aparte: su escala es otra)');
+plot(ax, t, thDeg, 'Color', cErr(4, :), 'LineWidth', 1.2);
+ylabel(ax, '\theta_{err} = ||log(R_{des}^T R)|| [deg]');
 xlabel(ax, 't [s]');
-
-ax = nexttile(tl);  hold(ax, 'on');  grid(ax, 'on');  sombrear(ax, tc);
-plot(ax, t, 1e3 * (Q(:, 6) - Qd(:, 6)), 'Color', cErr(6, :), 'LineWidth', 1.2);
-ylabel(ax, 'q_6 - q_{6,des} [mrad]');
-title(ax, ternario(esSim, 'wrist\_3: congelada por el artefacto b·dt/I de Gazebo', 'wrist\_3'));
-xlabel(ax, 't [s]');
+title(ax, ternario(artefactoW3, ...
+      'error de orientacion (incluye wrist\_3, congelada en Gazebo: 05\_smc §7.5)', ...
+      'error de orientacion del TCP'));
 title(tl, {titulo, nota}, 'FontWeight', 'bold');
-figs(end+1) = f;  nomFig{end+1} = '04_errores';
+figs(end+1) = f;  nomFig{end+1} = '03_errores_tcp';
 
-% ── Fig 5: torques ─────────────────────────────────────────────────────
-f = figure('Name', 'Torques', 'Color', 'w', 'Visible', vis, 'Position', [140 140 1400 850]);
+% ── Figs 4-7: por junta ────────────────────────────────────────────────
+jn = {'shoulder\_pan', 'shoulder\_lift', 'elbow', 'wrist\_1', 'wrist\_2', 'wrist\_3'};
+medida = ternario(esSim, 'simulada', 'medida');
+notaW3 = ternario(artefactoW3, ' · congelada por el artefacto de Gazebo', '');
+
+% Fig 4: seguimiento articular
+f = figure('Name', 'Seguimiento articular', 'Color', 'w', 'Visible', vis, ...
+           'Position', [140 140 1400 900]);
 tl = tiledlayout(f, 3, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
 for j = 1:6
     ax = nexttile(tl);  hold(ax, 'on');  grid(ax, 'on');  sombrear(ax, tc);
-    plot(ax, t, TAU(:, j), 'Color', cSim, 'LineWidth', 1.0);
+    plot(ax, t, Qd(:, j), '--', 'Color', cDes, 'LineWidth', 1.3, 'DisplayName', 'referencia');
+    plot(ax, t, Q(:, j), '-', 'Color', cSim, 'LineWidth', 1.1, 'DisplayName', medida);
+    ylabel(ax, sprintf('q_%d [rad]', j));
+    title(ax, [jn{j} ternario(j == 6, notaW3, '')]);
+    if j == 1, legend(ax, 'Location', 'best'); end
+    if j >= 5, xlabel(ax, 't [s]'); end
+end
+title(tl, {titulo, 'Seguimiento articular: posicion frente a su referencia', nota}, ...
+      'FontWeight', 'bold');
+figs(end+1) = f;  nomFig{end+1} = '04_seguimiento_articular';
+
+% Fig 5: error articular
+f = figure('Name', 'Error articular', 'Color', 'w', 'Visible', vis, ...
+           'Position', [160 160 1400 900]);
+tl = tiledlayout(f, 3, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
+for j = 1:6
+    ax = nexttile(tl);  hold(ax, 'on');  grid(ax, 'on');  sombrear(ax, tc);
+    plot(ax, t, 1e3 * E(:, j), 'Color', cErr(j, :), 'LineWidth', 1.0);
+    yline(ax, 0, ':', 'HandleVisibility', 'off');
+    ylabel(ax, sprintf('e_%d = q_%d - q_{%d,des} [mrad]', j, j, j));
+    title(ax, sprintf('%s · %s: RMS %.2f, max %.2f mrad%s', jn{j}, ...
+          ternario(esIncision, 'corte', 'seguimiento'), eRms(j), eMax(j), ...
+          ternario(j == 6, notaW3, '')));
+    if j >= 5, xlabel(ax, 't [s]'); end
+end
+title(tl, {titulo, 'Error articular', nota}, 'FontWeight', 'bold');
+figs(end+1) = f;  nomFig{end+1} = '05_error_articular';
+
+% Fig 6: torques
+f = figure('Name', 'Torques', 'Color', 'w', 'Visible', vis, 'Position', [180 180 1400 900]);
+tl = tiledlayout(f, 3, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
+for j = 1:6
+    ax = nexttile(tl);  hold(ax, 'on');  grid(ax, 'on');  sombrear(ax, tc);
+    plot(ax, t, TAU(:, j), 'Color', cSim, 'LineWidth', 1.0, 'HandleVisibility', 'off');
     ks = SAT(:, j) > 0;
     if any(ks)
         plot(ax, t(ks), TAU(ks, j), 'r.', 'MarkerSize', 6, 'DisplayName', 'saturado');
         legend(ax, 'Location', 'best');
     end
+    tope = '';
+    if numel(prm.tau_max) == 6
+        % El tope solo se dibuja si el par se le acerca: si no, aplastaria la curva.
+        if max(abs(TAU(:, j))) >= 0.6 * prm.tau_max(j)
+            yline(ax, prm.tau_max(j), '--k', 'HandleVisibility', 'off');
+            yline(ax, -prm.tau_max(j), '--k', 'HandleVisibility', 'off');
+        end
+        tope = sprintf(' (tope %.0f)', prm.tau_max(j));
+    end
     ylabel(ax, sprintf('\\tau_%d [N·m]', j));
-    title(ax, sprintf('%s · max |\\tau| = %.2f N·m', jn{j}, max(abs(TAU(:, j)))));
+    title(ax, sprintf('%s · max |\\tau| = %.2f N·m%s', jn{j}, max(abs(TAU(:, j))), tope));
     if j >= 5, xlabel(ax, 't [s]'); end
 end
 title(tl, {titulo, ['Par COMANDADO' ternario(esSim, ' (en Gazebo incluye la gravedad)', ...
           ' (sin gravedad: la compensa el robot, G3)')], nota}, 'FontWeight', 'bold');
-figs(end+1) = f;  nomFig{end+1} = '05_torques';
+figs(end+1) = f;  nomFig{end+1} = '06_torques';
+
+% Fig 7: superficies deslizantes
+f = figure('Name', 'Superficies deslizantes', 'Color', 'w', 'Visible', vis, ...
+           'Position', [200 200 1400 900]);
+tl = tiledlayout(f, 3, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
+for j = 1:6
+    ax = nexttile(tl);  hold(ax, 'on');  grid(ax, 'on');  sombrear(ax, tc);
+    plot(ax, t, S(:, j), 'Color', [0.494 0.184 0.556], 'LineWidth', 1.0, 'DisplayName', 's');
+    yline(ax, 0, ':', 'HandleVisibility', 'off');
+    if numel(prm.phi_joint) == 6
+        yline(ax, prm.phi_joint(j), '--', 'Color', [0.4 0.4 0.4], 'DisplayName', '\pm\phi (capa limite)');
+        yline(ax, -prm.phi_joint(j), '--', 'Color', [0.4 0.4 0.4], 'HandleVisibility', 'off');
+        sub = sprintf(' · \\phi = %.3g · %s: %.0f %% dentro', prm.phi_joint(j), ...
+                      ternario(esIncision, 'corte', 'seguimiento'), enCapa(j));
+    else
+        sub = '';
+    end
+    if numel(prm.lambda) == 6
+        ylabel(ax, sprintf('s_%d = de_%d + %.3g e_%d [rad/s]', j, j, prm.lambda(j), j));
+    else
+        ylabel(ax, sprintf('s_%d [rad/s]', j));
+    end
+    title(ax, [jn{j} sub ternario(j == 6, notaW3, '')]);
+    if j == 1 && numel(prm.phi_joint) == 6, legend(ax, 'Location', 'best'); end
+    if j >= 5, xlabel(ax, 't [s]'); end
+end
+title(tl, {titulo, 'Superficies deslizantes s = de + \lambda e (e = q - q_{des})', nota}, ...
+      'FontWeight', 'bold');
+figs(end+1) = f;  nomFig{end+1} = '07_superficies';
 
 % ═══════════════════════════════════════════════════════════════════════
 %  GUARDADO
 % ═══════════════════════════════════════════════════════════════════════
 if op.Guardar
-    outDir = fullfile(fileparts(csv), 'plots', sprintf('smc_%s', meta.test_num));
+    outDir = char(op.Carpeta);
+    if isempty(outDir)
+        outDir = fullfile(fileparts(csv), 'plots', sprintf('smc_%s', meta.test_num));
+    end
     if ~isfolder(outDir), mkdir(outDir); end
     for j = 1:numel(figs)
         exportgraphics(figs(j), fullfile(outDir, [nomFig{j} '.png']), 'Resolution', 300);
@@ -376,6 +467,40 @@ b = ~ismember(st, ["PRE_HOLD", "WAIT_STATE", "HOLD_START", "RAMP", ...
                    "HOLD_END", "SAFE_HOLD", "DONE"]);
 end
 
+function b = esSimulacion(csv)
+% Gazebo empieza t_sim en ~0; el robot real lo registra en tiempo de pared.
+% Solo lee la cabecera y la primera fila de datos.
+b = false;
+fid = fopen(csv, 'r');
+c = onCleanup(@() fclose(fid));
+cab = '';
+while true
+    l = fgetl(fid);
+    if ~ischar(l), return; end
+    if startsWith(l, '#'), continue; end
+    if isempty(cab), cab = l; continue; end
+    break;
+end
+col = find(strcmp(strsplit(cab, ','), 't_sim'), 1);
+v = strsplit(l, ',');
+if ~isempty(col) && numel(v) >= col
+    b = str2double(v{col}) < 1e6;
+end
+end
+
+function prm = leerParams(yamlFile)
+% lambda, phi_joint y tau_max del .params.yaml que el nodo escribe junto al CSV
+% (los EFECTIVOS). Vacios si el fichero o la clave no estan.
+prm = struct('lambda', [], 'phi_joint', [], 'tau_max', []);
+if ~isfile(yamlFile), return; end
+for l = splitlines(string(fileread(yamlFile))).'
+    tk = regexp(char(l), '^\s*(lambda|phi_joint|tau_max):\s*\[([^\]]*)\]', 'tokens', 'once');
+    if ~isempty(tk)
+        prm.(tk{1}) = str2double(strsplit(tk{2}, ','));
+    end
+end
+end
+
 function c = nombres(fmt)
 c = arrayfun(@(i) sprintf(fmt, i), 1:6, 'UniformOutput', false);
 end
@@ -391,71 +516,6 @@ while true
     kv = regexp(l, '^#\s*(\w+)=(.*)$', 'tokens', 'once');
     if ~isempty(kv), meta.(kv{1}) = strtrim(kv{2}); end
 end
-end
-
-function [P, Rm] = fkUr5e(Q, tcp)
-% Cinematica directa del UR5e hasta la punta de la hoja, con la cadena EXACTA
-% de ur5_kinematics/urdf/ur5e.urdf (origenes xyz/rpy de cada junta) y el TCP
-% a `tcp` metros de tool0 en su z local, como Ur5Dynamics. Marco: base_link.
-persistent C
-if isempty(C)
-    C.base   = tf(rpy(0, 0, pi), [0 0 0]);                    % base_link -> base_link_inertia
-    C.J{1}   = tf(eye(3), [0 0 0.1625]);
-    C.J{2}   = tf(rpy(1.570796327, 0, 0), [0 0 0]);
-    C.J{3}   = tf(eye(3), [-0.425 0 0]);
-    C.J{4}   = tf(eye(3), [-0.3922 0 0.1333]);
-    C.J{5}   = tf(rpy(1.570796327, 0, 0), [0 -0.0997 -2.044881182297852e-11]);
-    C.J{6}   = tf(rpy(1.570796326589793, pi, pi), [0 0.0996 -2.042830148012698e-11]);
-    C.flange = tf(rpy(0, -pi/2, -pi/2), [0 0 0]);             % wrist_3_link -> flange
-    C.tool0  = tf(rpy(pi/2, 0, pi/2), [0 0 0]);               % flange -> tool0
-end
-Ttcp = tf(eye(3), [0 0 tcp]);
-n = size(Q, 1);
-P = zeros(n, 3);  Rm = zeros(3, 3, n);
-for k = 1:n
-    A = C.base;
-    for j = 1:6
-        A = A * C.J{j} * tf(rz(Q(k, j)), [0 0 0]);
-    end
-    A = A * C.flange * C.tool0 * Ttcp;
-    P(k, :) = A(1:3, 4).';
-    Rm(:, :, k) = A(1:3, 1:3);
-end
-end
-
-function T = tf(R, p)
-T = [R, p(:); 0 0 0 1];
-end
-
-function R = rpy(r, p, y)
-% Convenio del URDF: R = Rz(y) * Ry(p) * Rx(r).
-R = rz(y) * ry(p) * rx(r);
-end
-
-function R = rx(a), R = [1 0 0; 0 cos(a) -sin(a); 0 sin(a) cos(a)]; end
-function R = ry(a), R = [cos(a) 0 sin(a); 0 1 0; -sin(a) 0 cos(a)]; end
-function R = rz(a), R = [cos(a) -sin(a) 0; sin(a) cos(a) 0; 0 0 1]; end
-
-function a = rpyZYX(R)
-% [roll pitch yaw] con R = Rz(yaw) Ry(pitch) Rx(roll).
-a = [atan2(R(3, 2), R(3, 3)), atan2(-R(3, 1), hypot(R(3, 2), R(3, 3))), atan2(R(2, 1), R(1, 1))];
-end
-
-function w = rotvec(R)
-% log(R) como vector de rotacion [rad]. Robusto para angulos pequenos, que es
-% el caso aqui (theta < 0.2 rad).
-v = 0.5 * [R(3, 2) - R(2, 3); R(1, 3) - R(3, 1); R(2, 1) - R(1, 2)];
-s = norm(v);  c = (trace(R) - 1) / 2;
-th = atan2(s, c);
-if s < 1e-12
-    w = v.';
-else
-    w = (th / s) * v.';
-end
-end
-
-function a = envolver(a)
-a = mod(a + pi, 2 * pi) - pi;
 end
 
 function sombrear(ax, tc)
